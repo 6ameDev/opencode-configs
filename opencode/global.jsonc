@@ -8,48 +8,156 @@
     "todo": true
   },
 
-  // Preserve V1 outside-project prompt (V2 defaults external_directory to allow)
+  // Enables TinyFish search.
+  // TODO: Setup Brave Search MCP
+  // TODO: Setup SearXNG self-hosted server
+  "websearch": {
+    "provider": "random"
+  },
+
+  // === Auto Compaction (1M Context Window Models) ===
+  "compaction": {
+    "auto": true,
+    "buffer": "60%",
+    "keep": {
+      "tokens": 40000
+    }
+  },
+
+  // Prevents OpenCode V2 defaults -> external_directory to allow
   "permissions": [
     { "action": "external_directory", "resource": "*", "effect": "ask" }
   ],
 
   // === Agent Overrides ===
   "agents": {
-    "build": {
-      "permissions": [
-        { "action": "shell", "resource": "*", "effect": "ask" }
-      ]
-    },
     "plan": {
       "permissions": [
         { "action": "question", "resource": "*", "effect": "allow" }
       ]
-    }
-  },
-
-  // === Auto Compaction (1M Context Window Models) ===
-  "compaction": {
-    "auto": true,
-    "keep": {
-      "tokens": 40000
     },
-    "buffer": "30%"
-  },
+    "build": {
+      "permissions": [
+        // baseline: everything unmatched still asks
+        { "action": "shell", "resource": "*", "effect": "ask" },
 
-  "mcp": {
-    "servers": {
-      "aws-mcp": {
-        "type": "local",
-        "command": [
-          "uvx",
-          "mcp-proxy-for-aws@latest",
-          "https://aws-mcp.ap-southeast-2.api.aws/mcp",
-          "--metadata",
-          "AWS_REGION=ap-southeast-2"
-        ],
-        "pool": true,
-        "disabled": true
-      }
+        // universal read-only file and text operations
+        { "action": "shell", "resource": "ls *", "effect": "allow" },
+        { "action": "shell", "resource": "cat *", "effect": "allow" },
+        { "action": "shell", "resource": "head *", "effect": "allow" },
+        { "action": "shell", "resource": "tail *", "effect": "allow" },
+        { "action": "shell", "resource": "grep *", "effect": "allow" },
+        { "action": "shell", "resource": "rg *", "effect": "allow" },
+        { "action": "shell", "resource": "find *", "effect": "allow" },
+        { "action": "shell", "resource": "echo *", "effect": "allow" },
+        { "action": "shell", "resource": "printf *", "effect": "allow" },
+        { "action": "shell", "resource": "diff *", "effect": "allow" },
+        { "action": "shell", "resource": "cmp *", "effect": "allow" },
+        { "action": "shell", "resource": "wc *", "effect": "allow" },
+        { "action": "shell", "resource": "sort *", "effect": "allow" },
+        { "action": "shell", "resource": "uniq *", "effect": "allow" },
+        { "action": "shell", "resource": "cut *", "effect": "allow" },
+        { "action": "shell", "resource": "tr *", "effect": "allow" },
+        { "action": "shell", "resource": "column *", "effect": "allow" },
+        { "action": "shell", "resource": "awk *", "effect": "allow" },
+        { "action": "shell", "resource": "sed *", "effect": "allow" },
+        { "action": "shell", "resource": "jq *", "effect": "allow" },
+        { "action": "shell", "resource": "file *", "effect": "allow" },
+        { "action": "shell", "resource": "stat *", "effect": "allow" },
+        { "action": "shell", "resource": "du *", "effect": "allow" },
+        { "action": "shell", "resource": "df *", "effect": "allow" },
+        { "action": "shell", "resource": "base64 *", "effect": "allow" },
+        { "action": "shell", "resource": "od *", "effect": "allow" },
+        { "action": "shell", "resource": "cd *", "effect": "allow" },
+        { "action": "shell", "resource": "pwd", "effect": "allow" },
+        { "action": "shell", "resource": "date *", "effect": "allow" },
+        { "action": "shell", "resource": "which *", "effect": "allow" },
+        { "action": "shell", "resource": "command -v *", "effect": "allow" },
+
+        // git reads everywhere (branch mutation re-asks via last match)
+        { "action": "shell", "resource": "git status *", "effect": "allow" },
+        { "action": "shell", "resource": "git diff *", "effect": "allow" },
+        { "action": "shell", "resource": "git log *", "effect": "allow" },
+        { "action": "shell", "resource": "git show *", "effect": "allow" },
+        { "action": "shell", "resource": "git branch *", "effect": "allow" },
+        { "action": "shell", "resource": "git ls-files *", "effect": "allow" },
+        { "action": "shell", "resource": "git ls-tree *", "effect": "allow" },
+        { "action": "shell", "resource": "git blame *", "effect": "allow" },
+        { "action": "shell", "resource": "git rev-parse *", "effect": "allow" },
+        { "action": "shell", "resource": "git check-ignore *", "effect": "allow" },
+        { "action": "shell", "resource": "git reflog *", "effect": "allow" },
+        { "action": "shell", "resource": "git remote", "effect": "allow" },
+        { "action": "shell", "resource": "git remote -v *", "effect": "allow" },
+        { "action": "shell", "resource": "git config --get *", "effect": "allow" },
+        { "action": "shell", "resource": "git config --list *", "effect": "allow" },
+        { "action": "shell", "resource": "git config -l *", "effect": "allow" },
+        { "action": "shell", "resource": "git branch -d *", "effect": "ask" },
+        { "action": "shell", "resource": "git branch -D *", "effect": "ask" },
+        { "action": "shell", "resource": "git branch -m *", "effect": "ask" },
+        { "action": "shell", "resource": "git branch -M *", "effect": "ask" },
+
+        // gh: read-only everywhere, write methods re-ask via last match
+        { "action": "shell", "resource": "gh api repos/*", "effect": "allow" },
+        { "action": "shell", "resource": "gh api * -X POST *", "effect": "ask" },
+        { "action": "shell", "resource": "gh api * -X PUT *", "effect": "ask" },
+        { "action": "shell", "resource": "gh api * -X PATCH *", "effect": "ask" },
+        { "action": "shell", "resource": "gh api * -X DELETE *", "effect": "ask" },
+        { "action": "shell", "resource": "gh api * --method POST *", "effect": "ask" },
+        { "action": "shell", "resource": "gh api * --method PUT *", "effect": "ask" },
+        { "action": "shell", "resource": "gh api * --method PATCH *", "effect": "ask" },
+        { "action": "shell", "resource": "gh api * --method DELETE *", "effect": "ask" },
+        { "action": "shell", "resource": "gh pr view *", "effect": "allow" },
+        { "action": "shell", "resource": "gh pr list *", "effect": "allow" },
+        { "action": "shell", "resource": "gh pr diff *", "effect": "allow" },
+        { "action": "shell", "resource": "gh pr checks *", "effect": "allow" },
+        { "action": "shell", "resource": "gh run list *", "effect": "allow" },
+        { "action": "shell", "resource": "gh run view *", "effect": "allow" },
+        { "action": "shell", "resource": "gh issue view *", "effect": "allow" },
+        { "action": "shell", "resource": "gh issue list *", "effect": "allow" },
+        { "action": "shell", "resource": "gh repo view *", "effect": "allow" },
+        { "action": "shell", "resource": "gh search *", "effect": "allow" },
+        { "action": "shell", "resource": "gh auth status", "effect": "allow" },
+
+        // Android and iOS device/toolchain reads
+        { "action": "shell", "resource": "adb devices", "effect": "allow" },
+        { "action": "shell", "resource": "adb shell getprop *", "effect": "allow" },
+        { "action": "shell", "resource": "adb shell dumpsys *", "effect": "allow" },
+        { "action": "shell", "resource": "adb shell pm list *", "effect": "allow" },
+        { "action": "shell", "resource": "adb shell cat *", "effect": "allow" },
+        { "action": "shell", "resource": "adb shell ls *", "effect": "allow" },
+        { "action": "shell", "resource": "adb logcat *", "effect": "allow" },
+        { "action": "shell", "resource": "xcrun simctl list *", "effect": "allow" },
+        { "action": "shell", "resource": "./gradlew --version", "effect": "allow" },
+        { "action": "shell", "resource": "./gradlew tasks *", "effect": "allow" },
+
+        // universally safe tool shapes
+        { "action": "shell", "resource": "make -n *", "effect": "allow" },
+        { "action": "shell", "resource": "make --dry-run *", "effect": "allow" },
+        { "action": "shell", "resource": "sqlite3 -readonly *", "effect": "allow" },
+        { "action": "shell", "resource": "semgrep --config *", "effect": "allow" },
+        { "action": "shell", "resource": "semgrep * --autofix *", "effect": "ask" },
+        { "action": "shell", "resource": "semgrep * --rewrite *", "effect": "ask" },
+        { "action": "shell", "resource": "opencode mcp list *", "effect": "allow" },
+        { "action": "shell", "resource": "opencode plugin list *", "effect": "allow" },
+        { "action": "shell", "resource": "opencode api get *", "effect": "allow" },
+
+        // carve-outs that keep destructive or runaway shapes on ask
+        { "action": "shell", "resource": "tail -f *", "effect": "ask" },
+        { "action": "shell", "resource": "tail -F *", "effect": "ask" },
+        { "action": "shell", "resource": "tail --follow *", "effect": "ask" },
+        { "action": "shell", "resource": "sed -i *", "effect": "ask" },
+        { "action": "shell", "resource": "sed --in-place *", "effect": "ask" },
+        { "action": "shell", "resource": "find -delete *", "effect": "ask" },
+        { "action": "shell", "resource": "find -exec *", "effect": "ask" },
+        { "action": "shell", "resource": "find -execdir *", "effect": "ask" },
+        { "action": "shell", "resource": "find -ok *", "effect": "ask" },
+        { "action": "shell", "resource": "find -okdir *", "effect": "ask" },
+        { "action": "shell", "resource": "find * -delete *", "effect": "ask" },
+        { "action": "shell", "resource": "find * -exec *", "effect": "ask" },
+        { "action": "shell", "resource": "find * -execdir *", "effect": "ask" },
+        { "action": "shell", "resource": "find * -ok *", "effect": "ask" },
+        { "action": "shell", "resource": "find * -okdir *", "effect": "ask" }
+      ]
     }
   }
 }
