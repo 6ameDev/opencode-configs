@@ -50,6 +50,10 @@ Project skills override global ones on ID collision. The list and the pickers fl
 
 Configs merge instead of override: project opencode.jsonc is merged over global opencode.jsonc. `dobby config status` shows both levels in precedence order and which master variant each links to.
 
+## opencode-audit (skill)
+
+Audits shell-command usage from the session database and recommends permission-rule deltas against the rules already in effect. Activate with `dobby activate opencode-audit --global`; reports land in `~/.opencode-audit/`, and everything else (windows, markers, the optional weekly automation) is documented in the skill itself.
+
 ## Self-Evolution & Syncing Workflow
 
 Because adaptive skills (like `opencode-tuner`) feature an automated self-improving loop, the AI engine updates these source files directly via the symlink layers.
