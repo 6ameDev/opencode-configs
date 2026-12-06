@@ -31,7 +31,7 @@ Scope is detected from the current directory: a project root containing .opencod
 # deactivate/unlink, or migrate copies to symlinks)
 dobby
 
-# Space ticks a checkbox, Enter confirms
+# x or Tab ticks a checkbox, Enter confirms
 dobby list
 dobby list --project
 dobby activate opencode-tuner --project

@@ -596,7 +596,7 @@ main() {
       [[ "${#candidates[@]}" -eq 0 ]] && { gum style --foreground 2 "Everything from master is already active."; exit 0; }
       picked="$(printf '%s\n' "${candidates[@]}" | gum choose --no-limit --show-help --label-delimiter=":" \
         --cursor="> " --cursor-prefix="[ ] " --selected-prefix="[x] " --unselected-prefix="[ ] " \
-        --header "Space to tick, Enter to confirm: activate in $scope scope")" || exit 0
+        --header "x or Tab to tick, Enter to confirm: activate in $scope scope")" || exit 0
       [[ -n "$picked" ]] || { echo "Nothing selected."; exit 0; }
       [[ "$scope" == "global" ]] && ensure_global_init
       mkdir -p "$target_dir"
@@ -623,7 +623,7 @@ main() {
       [[ "${#candidates[@]}" -eq 0 ]] && { gum style --foreground 2 "Nothing active in $scope scope."; exit 0; }
       picked="$(printf '%s\n' "${candidates[@]}" | gum choose --no-limit --show-help --label-delimiter=":" \
         --cursor="> " --cursor-prefix="[ ] " --selected-prefix="[x] " --unselected-prefix="[ ] " \
-        --header "Space to tick, Enter to confirm: deactivate from $scope scope")" || exit 0
+        --header "x or Tab to tick, Enter to confirm: deactivate from $scope scope")" || exit 0
       [[ -n "$picked" ]] || { echo "Nothing selected."; exit 0; }
       gum confirm --show-output "Remove selected skills from $target_dir?" || { echo "Cancelled."; exit 0; }
       while IFS= read -r line; do
