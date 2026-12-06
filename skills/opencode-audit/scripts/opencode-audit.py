@@ -44,6 +44,9 @@ Output (default ~/.opencode-audit, the same home the weekly automation
 writes to; override with --out):
   opencode-audit-report.md        human-readable report
   opencode-audit-aggregates.json  full aggregates for further tooling
+  pending-rules.jsonc             recommendations with evidence, nothing
+                                  applied automatically; paste-ready allows
+                                  and asks, flips flagged for narrowing
 """
 
 import argparse
@@ -54,6 +57,7 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 from collections import Counter, defaultdict
@@ -720,7 +724,7 @@ def absorb(row, agg, engine, sample_limit=3):
         if worst_bucket is None or BUCKET_ORDER[bucket] > BUCKET_ORDER[worst_bucket]:
             worst_bucket = bucket
         agg.label_counts[(bucket, label)] += 1
-        if bucket == "safe" and eff == "ask":
+        if eff == "ask":
             agg.label_unresolved[label] += 1
         if rejected:
             agg.label_rejects[label] += 1
@@ -758,11 +762,14 @@ def absorb(row, agg, engine, sample_limit=3):
 # ---------------------------------------------------------------------------
 
 def config_effect_for_probe(engine, label):
-    """Effect the canonical shape of a label resolves to from config
-    rules alone (base policy and saved approvals excluded)."""
+    """Effect the canonical shape of a label resolves to from specific
+    config rules alone — the base policy, the broad catch-all, and saved
+    approvals are excluded. None means only the baseline covers it."""
     hit = None
     for rule in engine.config_rules:
         if rule["source"] == "base":
+            continue
+        if rule["resource"] == "*":
             continue
         if engine.matches(rule["resource"], label + " x"):
             hit = rule
@@ -775,7 +782,8 @@ def build_candidates(agg, saved_shell, engine, top=15, min_runs=3):
     A label whose canonical shape already resolves to allow under a live
     config rule is never proposed — that rule is in effect, and the
     unresolved runs are anomalous shapes (env prefixes, redirections)
-    the same rule would not cover anyway.
+    the same rule would not cover anyway. A label with rejections in the
+    window is never proposed for allow, no matter how frequent.
     """
     out = []
     for (bucket, label), count in agg.label_counts.most_common():
@@ -784,22 +792,26 @@ def build_candidates(agg, saved_shell, engine, top=15, min_runs=3):
         unresolved = agg.label_unresolved.get(label, 0)
         if unresolved < min_runs:
             continue
+        if agg.label_rejects.get(label, 0) > 0:
+            continue
         if config_effect_for_probe(engine, label) == "allow":
             continue
         out.append({
             "resource": label + " *",
             "ask_runs": unresolved,
             "total_runs": count,
+            "rejected": agg.label_rejects.get(label, 0),
             "already_saved_rule": label in saved_shell,
         })
-        if len(out) >= top:
+        if top is not None and len(out) >= top:
             break
     return out
 
 
 def build_flips(agg, config_rules, top=12):
-    """Specific ask rules that resolved commands with zero rejections:
-    candidates for a narrower allow placed after the ask."""
+    """Specific ask rules that only ever saw approvals: candidates for a
+    narrower allow placed after the ask. Rules with rejections never
+    qualify — guardrails earn their keeps."""
     out = []
     for rule in config_rules:
         if rule["source"] == "base":
@@ -808,13 +820,45 @@ def build_flips(agg, config_rules, top=12):
         resolved = agg.rule_resolved_ask.get(idx, 0)
         if resolved < 1:
             continue
+        if agg.rule_rejected.get(idx, 0) > 0:
+            continue
         out.append({
             "resource": rule["resource"],
             "resolved_runs": resolved,
             "rejected": agg.rule_rejected.get(idx, 0),
         })
     out.sort(key=lambda x: -x["resolved_runs"])
+    if top is None:
+        return out
     return out[:top]
+
+
+QUEUE_LABEL_EXCLUDES = {"redirect", "cmd-substitution", "(assign)",
+                        "(deep-nest)", "sudo"}
+
+
+def build_asks(agg, engine, saved_shell, min_runs=3):
+    """Frequently prompted caution/mutating shapes that no specific rule
+    covers: intent-pinning suggestions. Documentation only — the broad
+    baseline already asks for unmatched commands; pinning keeps future
+    broad allows from silently absorbing the shape."""
+    out = []
+    for (bucket, label), count in agg.label_counts.most_common():
+        if bucket not in ("caution", "mutating"):
+            continue
+        if label in QUEUE_LABEL_EXCLUDES or label.startswith(("sudo ", "xargs ")):
+            continue
+        unresolved = agg.label_unresolved.get(label, 0)
+        if unresolved < min_runs:
+            continue
+        if config_effect_for_probe(engine, label) is not None:
+            continue  # a specific rule already covers this shape
+        if label in saved_shell:
+            continue  # a saved approval already handles it
+        out.append({"resource": label + " *",
+                    "ask_runs": unresolved,
+                    "rejections": agg.label_rejects.get(label, 0)})
+    return out
 
 
 def build_quiet(agg, config_rules, engine):
@@ -1091,7 +1135,7 @@ def write_report(path, meta, agg, engine, candidates, flips, quiet, deny_hits,
 
 
 def write_json(path, meta, agg, engine, candidates, flips, quiet, deny_hits,
-               inventory, unknown):
+               inventory, unknown, asks):
     payload = {
         "generated_at": meta["generated"],
         "window": {
@@ -1125,11 +1169,72 @@ def write_json(path, meta, agg, engine, candidates, flips, quiet, deny_hits,
         ],
         "candidates": candidates,
         "flip_candidates": flips,
+        "ask_candidates": asks,
         "quiet_rules": quiet,
         "deny_hits": deny_hits,
         "unknown_review": unknown,
     }
     path.write_text(json.dumps(payload, indent=2) + "\n")
+
+
+def write_queue(path, meta, candidates, flips, asks):
+    """Paste-ready pending rules with evidence. Nothing here is applied
+    automatically; the queue is always the complete unacted set, because
+    the marker only advances when the user acts."""
+    lines = []
+    a = lines.append
+    a("// opencode-audit pending rules")
+    a("// generated {} — window {} to {}".format(
+        meta["generated"],
+        meta["since"] or "beginning of history", meta["until"]))
+    a("// Script-derived recommendations, nothing applied automatically.")
+    a("// Take, edit, or ignore freely; apply through your own config workflow.")
+    a("")
+    if candidates:
+        a("// === allows: safe-bucket, zero rejections, not covered by a live rule ===")
+        for c in candidates:
+            a('{{ "action": "shell", "resource": "{}", "effect": "allow" }},'
+              '  // {} prompt-runs / {} total, 0 rejected'.format(
+                  c["resource"], c["ask_runs"], c["total_runs"]))
+        a("")
+    if flips:
+        a("// === flips: ask rules that only ever saw approvals ===")
+        a("// Not paste-ready: a flip allow must be NARROWER than its ask and")
+        a("// placed after it — craft the narrowed variant in the review pass")
+        a("// from the report samples.")
+        for f in flips:
+            a("// {} — {} resolved runs, 0 rejections".format(
+                f["resource"], f["resolved_runs"]))
+        a("")
+    if asks:
+        a("// === asks: intent-pinning for frequently prompted risky shapes ===")
+        a("// Documentation only — the broad baseline already asks for these;")
+        a("// pinning keeps future broad allows from absorbing the shape.")
+        for k in asks:
+            a('{{ "action": "shell", "resource": "{}", "effect": "ask" }},'
+              '  // {} prompt-runs, {} rejected'.format(
+                  k["resource"], k["ask_runs"], k["rejections"]))
+        a("")
+    if not (candidates or flips or asks):
+        a("// Nothing pending this run.")
+    path.write_text("\n".join(lines) + "\n")
+
+
+def notify(title, message):
+    """Native macOS notification when osascript exists; silent no-op
+    elsewhere. Never fatal."""
+    exe = shutil.which("osascript")
+    if not exe:
+        return
+    try:
+        subprocess.run(
+            [exe, "-e",
+             'display notification "{}" with title "{}"'.format(
+                 message.replace('"', "'"), title.replace('"', "'"))],
+            timeout=10,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        pass
 
 
 def unknown_review(agg, limit):
@@ -1209,6 +1314,10 @@ def main():
                              "the same home the weekly automation writes to)")
     parser.add_argument("--keep-copy", action="store_true",
                         help="keep the temporary database copy for debugging")
+    parser.add_argument("--notify", action="store_true",
+                        help="post a native macOS notification (osascript) when "
+                             "the run completes, with pending counts; silent "
+                             "no-op where osascript is absent")
     parser.add_argument("--top", type=int, default=15, help="rows per top-list")
     parser.add_argument("--limit-unknown", type=int, default=60,
                         help="max entries in the unknown review list")
@@ -1259,18 +1368,20 @@ def main():
         absorb(row, agg, engine)
 
     saved_shell = {s["resource"].rstrip("* ").strip() for s in saved_rules}
-    candidates = build_candidates(agg, saved_shell, engine, top=args.top)
-    flips = build_flips(agg, config_rules)
+    candidates = build_candidates(agg, saved_shell, engine, top=None)
+    flips = build_flips(agg, config_rules, top=None)
+    asks = build_asks(agg, engine, saved_shell)
     quiet = build_quiet(agg, config_rules, engine)
     deny_hits = build_deny_hits(agg, config_rules)
     unknown = unknown_review(agg, limit=200)
 
     write_report(out_dir / "opencode-audit-report.md",
-                 meta, agg, engine, candidates, flips, quiet, deny_hits,
-                 inventory, unknown, args.limit_unknown)
+                 meta, agg, engine, candidates[:args.top], flips[:12],
+                 quiet, deny_hits, inventory, unknown, args.limit_unknown)
     write_json(out_dir / "opencode-audit-aggregates.json",
                meta, agg, engine, candidates, flips, quiet, deny_hits,
-               inventory, unknown)
+               inventory, unknown, asks)
+    write_queue(out_dir / "pending-rules.jsonc", meta, candidates, flips, asks)
 
     coverage = (round(100.0 * agg.covered_commands / agg.commands, 1)
                 if agg.commands else 0)
@@ -1281,10 +1392,23 @@ def main():
     print("buckets:  safe {}  caution {}  unknown {}  mutating {}".format(
         agg.bucket_counts.get("safe", 0), agg.bucket_counts.get("caution", 0),
         agg.bucket_counts.get("unknown", 0), agg.bucket_counts.get("mutating", 0)))
-    print("delta:    {} net-new candidates, {} flips, {} quiet rules".format(
-        len(candidates), len(flips), len(quiet)))
+    print("delta:    {} net-new candidates, {} flips, {} asks, {} quiet rules".format(
+        len(candidates), len(flips), len(asks), len(quiet)))
     print("report:   {}".format(out_dir / "opencode-audit-report.md"))
     print("json:     {}".format(out_dir / "opencode-audit-aggregates.json"))
+    print("queue:    {}".format(out_dir / "pending-rules.jsonc"))
+
+    if args.notify:
+        parts = []
+        if candidates:
+            parts.append("{} allow".format(len(candidates)))
+        if flips:
+            parts.append("{} flip".format(len(flips)))
+        if asks:
+            parts.append("{} ask".format(len(asks)))
+        if unknown:
+            parts.append("{} unknown to review".format(len(unknown)))
+        notify("opencode audit", "; ".join(parts) if parts else "nothing pending")
 
 
 if __name__ == "__main__":
